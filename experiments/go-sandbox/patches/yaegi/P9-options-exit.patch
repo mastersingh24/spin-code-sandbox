@@ -1,0 +1,306 @@
+P9: Options.Exit. In a restricted machine, os.Exit, log.Fatal*, the Fatal
+methods of the plugin's and native loggers, flag.ExitOnError and the AOT copies'
+AOTExit/AOTFatal* call Options.Exit(code) on the exiting goroutine instead of
+panicking (a panic ran deferred calls and could be recovered). Without Exit,
+or if it returns, the behaviour is unchanged. stdsyms/restricted.go keeps
+(*logLogger).Fatal at line 39 (yaegi conformance test restricted3).
+
+diff --git a/stdsyms/restricted.go b/stdsyms/restricted.go
+--- a/stdsyms/restricted.go
++++ b/stdsyms/restricted.go
+@@ -5,6 +5,7 @@
+ 
+ import (
+ 	"errors"
++	"fmt"
+ 	"io"
+ 	"log"
+ 	"os"
+@@ -14,8 +15,8 @@
+ 
+ var errRestricted = errors.New("restricted")
+ 
+-// osExit panics instead of exiting.
+-func osExit(code int) { panic("os.Exit(" + strconv.Itoa(code) + ")") }
++// osExit panics instead of exiting, unless the machine has an Exit (ExitHook).
++func osExit(code int) { exitOr(code); panic("os.Exit(" + strconv.Itoa(code) + ")") }
+ 
+ // osFindProcess refuses the current process.
+ func osFindProcess(pid int) (*os.Process, error) {
+@@ -25,20 +26,19 @@
+ 	return os.FindProcess(pid)
+ }
+ 
+-// The Fatal functions panic instead of exiting.
+-func logFatal(v ...any)                 { log.Panic(v...) }
+-func logFatalf(format string, v ...any) { log.Panicf(format, v...) }
+-func logFatalln(v ...any)               { log.Panicln(v...) }
++// The Fatal functions panic instead of exiting (unless ExitHook).
++func logFatal(v ...any)                 { exitp(nil, v); log.Panic(v...) }
++func logFatalf(format string, v ...any) { exitf(nil, format, v); log.Panicf(format, v...) }
++func logFatalln(v ...any)               { exitln(nil, v); log.Panicln(v...) }
+ 
+ // logLogger is the log.Logger of plugins (logNew returns one), whose Fatal
+-// methods panic. The Fatal method stays at line 39: yaegi's conformance
+-// test restricted3 prints the file:line of the logger (log.Lshortfile),
+-// that of the same method in yaegi's restricted.go.
++// methods panic. Fatal stays at line 39: yaegi's conformance test restricted3
++// prints the file:line of the logger (log.Lshortfile), as in yaegi.
+ type logLogger struct{ l *log.Logger }
+ 
+-func (l *logLogger) Fatal(v ...any)                 { l.l.Panic(v...) }
+-func (l *logLogger) Fatalf(format string, v ...any) { l.l.Panicf(format, v...) }
+-func (l *logLogger) Fatalln(v ...any)               { l.l.Panicln(v...) }
++func (l *logLogger) Fatal(v ...any)                 { exitp(l.l, v); l.l.Panic(v...) }
++func (l *logLogger) Fatalf(format string, v ...any) { exitf(l.l, format, v); l.l.Panicf(format, v...) }
++func (l *logLogger) Fatalln(v ...any)               { exitln(l.l, v); l.l.Panicln(v...) }
+ 
+ func (l *logLogger) Flags() int                       { return l.l.Flags() }
+ func (l *logLogger) Output(depth int, s string) error { return l.l.Output(depth+1, s) }
+@@ -69,3 +69,43 @@
+ func init() {
+ 	Symbols["log/log"]["Default"] = reflect.ValueOf(logDefault)
+ }
++
++// ExitHook, set by package vm, returns the function that ends the program
++// of the machine that runs on the current goroutine (vm.Options.Exit), or
++// nil. With one, the restricted os.Exit, log.Fatal* and the Fatal methods
++// of the loggers call it instead of panicking: as in Go, no deferred call
++// runs and nothing can recover. A function that returns falls back to the
++// panic.
++var ExitHook func() func(code int)
++
++// exitOr calls the Exit of the current machine with code, if any.
++func exitOr(code int) {
++	if ExitHook == nil {
++		return
++	}
++	if exit := ExitHook(); exit != nil {
++		exit(code)
++	}
++}
++
++// fatalOr writes the message of s to l (the standard logger if nil) and
++// calls the Exit of the current machine with code 1, as log.Fatal does with
++// os.Exit, if the machine has an Exit. Else it returns: the caller panics.
++func fatalOr(l *log.Logger, s func() string) {
++	if ExitHook == nil {
++		return
++	}
++	if exit := ExitHook(); exit != nil {
++		if l == nil {
++			l = log.Default()
++		}
++		l.Output(4, s())
++		exit(1)
++	}
++}
++
++func exitp(l *log.Logger, v []any) { fatalOr(l, func() string { return fmt.Sprint(v...) }) }
++func exitf(l *log.Logger, format string, v []any) {
++	fatalOr(l, func() string { return fmt.Sprintf(format, v...) })
++}
++func exitln(l *log.Logger, v []any) { fatalOr(l, func() string { return fmt.Sprintln(v...) }) }
+diff --git a/vm/compile.go b/vm/compile.go
+--- a/vm/compile.go
++++ b/vm/compile.go
+@@ -110,6 +110,9 @@
+ 	// panicOnFatal: some fatal errors of the runtime are panics of the
+ 	// plugin (Options.PanicOnFatal, fatal.go).
+ 	panicOnFatal bool
++	// exitFn is Options.Exit: how os.Exit and log.Fatal end the program of
++	// a restricted machine (exit.go), or nil (they panic).
++	exitFn func(code int)
+ 	// recoverHandler: topHandler recovers the panics of ServeHTTP
+ 	// (Options.RecoverHandler).
+ 	recoverHandler bool
+diff --git a/vm/exit.go b/vm/exit.go
+--- a/vm/exit.go
++++ b/vm/exit.go
+@@ -77,11 +77,51 @@
+ 		{fs, "Parse"}:         reflect.ValueOf(restrictedParse),
+ 		{fs, "Init"}:          reflect.ValueOf(restrictedInit),
+ 		{fs, "ErrorHandling"}: reflect.ValueOf(restrictedErrorHandling),
+-		{lg, "Fatal"}:         reflect.ValueOf((*log.Logger).Panic),
+-		{lg, "Fatalf"}:        reflect.ValueOf((*log.Logger).Panicf),
+-		{lg, "Fatalln"}:       reflect.ValueOf((*log.Logger).Panicln),
++		{lg, "Fatal"}: reflect.ValueOf(func(l *log.Logger, v ...any) {
++			fatalExit(l, func() string { return fmt.Sprint(v...) })
++			l.Panic(v...)
++		}),
++		{lg, "Fatalf"}: reflect.ValueOf(func(l *log.Logger, format string, v ...any) {
++			fatalExit(l, func() string { return fmt.Sprintf(format, v...) })
++			l.Panicf(format, v...)
++		}),
++		{lg, "Fatalln"}: reflect.ValueOf(func(l *log.Logger, v ...any) {
++			fatalExit(l, func() string { return fmt.Sprintln(v...) })
++			l.Panicln(v...)
++		}),
+ 	}
+ })
++
++// The restricted os.Exit and Fatal functions (stdsyms/restricted.go) call
++// the Exit of the machine of the goroutine (Options.Exit), if any.
++func init() {
++	stdsyms.ExitHook = curExit
++}
++
++// curExit returns the Options.Exit of the restricted machine that runs on
++// the current goroutine, or nil.
++func curExit() func(int) {
++	if m := curMachine(); m != nil && !m.realStd {
++		return m.exitFn
++	}
++	return nil
++}
++
++// fatalExit writes the message of s to l (the standard logger if nil) and
++// calls the Exit of the restricted machine of the goroutine with code 1, as
++// log.Fatal does with os.Exit, if it has one. Else it returns: the caller
++// panics, as the restricted Fatal functions do.
++func fatalExit(l *log.Logger, s func() string) {
++	exit := curExit()
++	if exit == nil {
++		return
++	}
++	if l == nil {
++		l = log.Default()
++	}
++	l.Output(3, s())
++	exit(1)
++}
+ 
+ // exitSets holds the native flag sets of restricted machines for which the
+ // plugin asked flag.ExitOnError (NewFlagSet, Init): their native mode is
+@@ -387,14 +427,16 @@
+ }
+ 
+ // AOTFatal, AOTFatalf and AOTFatalln replace log.Fatal, log.Fatalf and log.Fatalln
+-// in the AOT copies (cmd/aotgen): they panic like the restricted ones,
+-// unless the machine of the goroutine has the standard library as in Go.
++// in the AOT copies (cmd/aotgen): they panic like the restricted ones (or
++// call Options.Exit), unless the machine of the goroutine has the standard
++// library as in Go.
+ func AOTFatal(v ...any) {
+ 	if m := curMachine(); m != nil && m.realStd {
+ 		log.Output(2, fmt.Sprint(v...))
+ 		m.osExitOf()(1)
+ 		return
+ 	}
++	fatalExit(nil, func() string { return fmt.Sprint(v...) })
+ 	log.Panic(v...)
+ }
+ 
+@@ -404,6 +446,7 @@
+ 		m.osExitOf()(1)
+ 		return
+ 	}
++	fatalExit(nil, func() string { return fmt.Sprintf(format, v...) })
+ 	log.Panicf(format, v...)
+ }
+ 
+@@ -413,6 +456,7 @@
+ 		m.osExitOf()(1)
+ 		return
+ 	}
++	fatalExit(nil, func() string { return fmt.Sprintln(v...) })
+ 	log.Panicln(v...)
+ }
+ 
+diff --git a/vm/plugin.go b/vm/plugin.go
+--- a/vm/plugin.go
++++ b/vm/plugin.go
+@@ -451,6 +451,17 @@
+ 	// where Go (and yaegi) would end it. With RecoverHandler, it also gets
+ 	// the panics of ServeHTTP.
+ 	GoPanic func(r any)
++	// Exit, for a restricted plugin (not RealProcess), is how the program
++	// ends on os.Exit, log.Fatal*, the Fatal methods of the loggers and a
++	// flag set with flag.ExitOnError. nil: they panic with "os.Exit(N)" or
++	// the message, which runs the deferred calls and which recover can
++	// stop, unlike Go. With Exit, the VM calls Exit(code) on the goroutine
++	// that ends the program (after the Fatal message is written), and Exit
++	// must not return: a host records the code, wakes the goroutine that
++	// waits for the program and blocks forever, so that, as in Go, no
++	// deferred call runs and nothing recovers. If Exit returns, the VM
++	// panics as without it.
++	Exit func(code int)
+ 	// PrintOut is where the print and println builtins of the plugin write.
+ 	// nil means Stderr, else os.Stderr, like the gc runtime (yaegi writes
+ 	// them to its Stdout).
+@@ -678,6 +689,7 @@
+ 	m.recoverHandler = opts.RecoverHandler
+ 	m.quietBudget = opts.QuietBudget
+ 	m.panicOnFatal = opts.PanicOnFatal
++	m.exitFn = opts.Exit
+ 	if opts.MaxMemory > 0 {
+ 		m.mem = &memQuota{max: opts.MaxMemory, sweepAt: 64}
+ 	}
+diff --git a/vm/eval_test.go b/vm/eval_test.go
+--- a/vm/eval_test.go
++++ b/vm/eval_test.go
+@@ -6,6 +6,7 @@
+ 	"errors"
+ 	"strings"
+ 	"testing"
++	"time"
+ )
+ 
+ // evalSession returns a session of a program (the real standard library),
+@@ -141,3 +142,56 @@
+ 		t.Errorf("got %q, want %q", got, want)
+ 	}
+ }
++
++// TestEvalExit checks Options.Exit: os.Exit, log.Fatal and the Fatal methods
++// of a logger call it on the goroutine that ends the program, without
++// running the deferred calls or letting recover stop them. Without Exit,
++// they panic.
++func TestEvalExit(t *testing.T) {
++	progs := []struct {
++		src, out string
++		code     int
++	}{
++		{`defer fmt.Println("deferred"); defer func() { fmt.Println("recovered", recover()) }(); fmt.Println("a"); os.Exit(3)`, "a\n", 3},
++		{`done := make(chan bool); go func() { defer fmt.Println("g deferred"); os.Exit(4) }(); <-done`, "", 4},
++		{`defer fmt.Println("deferred"); log.SetOutput(os.Stdout); log.SetFlags(0); log.Fatalf("fatal %d", 5)`, "fatal 5\n", 1},
++		{`defer fmt.Println("deferred"); log.New(os.Stdout, "L ", 0).Fatalln("x")`, "L x\n", 1},
++		{`defer fmt.Println("deferred"); f := os.Exit; f(0)`, "", 0},
++	}
++	for _, p := range progs {
++		var out bytes.Buffer
++		exited := make(chan int, 1)
++		s, err := NewSession(Options{Stdout: &out, Exit: func(code int) { exited <- code; select {} }})
++		if err != nil {
++			t.Fatal(err)
++		}
++		if _, err := s.Eval(context.Background(), `import ("fmt"; "log"; "os")`); err != nil {
++			t.Fatal(err)
++		}
++		done := make(chan error, 1)
++		go func() { _, err := s.Eval(context.Background(), p.src); done <- err }()
++		select {
++		case code := <-exited:
++			if code != p.code {
++				t.Errorf("%s: exit code %d, want %d", p.src, code, p.code)
++			}
++		case err := <-done:
++			t.Errorf("%s: returned (%v) without calling Exit", p.src, err)
++			continue
++		case <-time.After(10 * time.Second):
++			t.Fatalf("%s: no exit", p.src)
++		}
++		// Stdout is not an *os.File: a pipe copies it a short time later.
++		time.Sleep(100 * time.Millisecond)
++		if got := out.String(); got != p.out {
++			t.Errorf("%s: output %q, want %q", p.src, got, p.out)
++		}
++	}
++	s, err := NewSession(Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := s.Eval(context.Background(), `import "os"; os.Exit(7)`); err == nil || !strings.Contains(err.Error(), "os.Exit(7)") {
++		t.Errorf("without Exit: %v, want a panic os.Exit(7)", err)
++	}
++}

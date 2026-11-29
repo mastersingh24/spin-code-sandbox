@@ -1,0 +1,11 @@
+--- a/aot/go1_27/encoding/json/jsontext/state.go
++++ b/aot/go1_27/encoding/json/jsontext/state.go
+@@ -51,7 +51,7 @@
+ 
+ // Per RFC 8259, section 9, implementations may enforce a maximum depth.
+ // Such a limit is necessary to prevent stack overflows.
+-const maxNestingDepth = 10000
++const maxNestingDepth = 512 // go-sandbox P6: the wasm stack cannot take 10000 (traps near 3000)
+ 
+ type state struct {
+ 	// Tokens validates whether the next token kind is valid.

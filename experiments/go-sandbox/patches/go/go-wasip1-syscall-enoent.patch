@@ -1,0 +1,154 @@
+Go 1.27.4 src/syscall/fs_wasip1.go, applied as a `go build -overlay` (go-overlay/overlay.json)
+for the guest only: a path under no preopen fails with ENOENT (EROFS for creates)
+without calling the host, instead of passing dirfd -1 to the host (EBADF).
+
+diff --git a/src/syscall/fs_wasip1.go b/src/syscall/fs_wasip1.go
+--- a/src/syscall/fs_wasip1.go
++++ b/src/syscall/fs_wasip1.go
+@@ -230,43 +230,43 @@
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_create_directory
+ //go:noescape
+-func path_create_directory(fd int32, path *byte, pathLen size) Errno
++func path_create_directory_import(fd int32, path *byte, pathLen size) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_filestat_get
+ //go:noescape
+-func path_filestat_get(fd int32, flags lookupflags, path *byte, pathLen size, buf unsafe.Pointer) Errno
++func path_filestat_get_import(fd int32, flags lookupflags, path *byte, pathLen size, buf unsafe.Pointer) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_filestat_set_times
+ //go:noescape
+-func path_filestat_set_times(fd int32, flags lookupflags, path *byte, pathLen size, atim timestamp, mtim timestamp, fstflags fstflags) Errno
++func path_filestat_set_times_import(fd int32, flags lookupflags, path *byte, pathLen size, atim timestamp, mtim timestamp, fstflags fstflags) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_link
+ //go:noescape
+-func path_link(oldFd int32, oldFlags lookupflags, oldPath *byte, oldPathLen size, newFd int32, newPath *byte, newPathLen size) Errno
++func path_link_import(oldFd int32, oldFlags lookupflags, oldPath *byte, oldPathLen size, newFd int32, newPath *byte, newPathLen size) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_readlink
+ //go:noescape
+-func path_readlink(fd int32, path *byte, pathLen size, buf *byte, bufLen size, nwritten *size) Errno
++func path_readlink_import(fd int32, path *byte, pathLen size, buf *byte, bufLen size, nwritten *size) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_remove_directory
+ //go:noescape
+-func path_remove_directory(fd int32, path *byte, pathLen size) Errno
++func path_remove_directory_import(fd int32, path *byte, pathLen size) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_rename
+ //go:noescape
+-func path_rename(oldFd int32, oldPath *byte, oldPathLen size, newFd int32, newPath *byte, newPathLen size) Errno
++func path_rename_import(oldFd int32, oldPath *byte, oldPathLen size, newFd int32, newPath *byte, newPathLen size) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_symlink
+ //go:noescape
+-func path_symlink(oldPath *byte, oldPathLen size, fd int32, newPath *byte, newPathLen size) Errno
++func path_symlink_import(oldPath *byte, oldPathLen size, fd int32, newPath *byte, newPathLen size) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_unlink_file
+ //go:noescape
+-func path_unlink_file(fd int32, path *byte, pathLen size) Errno
++func path_unlink_file_import(fd int32, path *byte, pathLen size) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 path_open
+ //go:noescape
+-func path_open(rootFD int32, dirflags lookupflags, path *byte, pathLen size, oflags oflags, fsRightsBase rights, fsRightsInheriting rights, fsFlags fdflags, fd *int32) Errno
++func path_open_import(rootFD int32, dirflags lookupflags, path *byte, pathLen size, oflags oflags, fsRightsBase rights, fsRightsInheriting rights, fsFlags fdflags, fd *int32) Errno
+ 
+ //go:wasmimport wasi_snapshot_preview1 random_get
+ //go:noescape
+@@ -953,3 +953,92 @@
+ 	errno := random_get(unsafe.SliceData(b), size(len(b)))
+ 	return errnoErr(errno)
+ }
++
++// Paths outside every preopen (spin-sandbox overlay).
++//
++// preparePath returns dirFd -1 for a path under no preopen, which is every
++// path when the runtime has none. Go's wasip1 port passed -1 to the host,
++// which answers EBADF ("bad file descriptor"), so os.Open of a missing file
++// was not fs.ErrNotExist. These wrappers answer such a path themselves,
++// without calling the host: ENOENT, or EROFS for an operation that would
++// create it (there is no file system to create it in). Paths under a
++// preopen go to the host as before.
++
++func path_create_directory(fd int32, path *byte, pathLen size) Errno {
++	if fd < 0 {
++		return EROFS
++	}
++	return path_create_directory_import(fd, path, pathLen)
++}
++
++func path_filestat_get(fd int32, flags lookupflags, path *byte, pathLen size, buf unsafe.Pointer) Errno {
++	if fd < 0 {
++		return ENOENT
++	}
++	return path_filestat_get_import(fd, flags, path, pathLen, buf)
++}
++
++func path_filestat_set_times(fd int32, flags lookupflags, path *byte, pathLen size, atim timestamp, mtim timestamp, fstflags fstflags) Errno {
++	if fd < 0 {
++		return ENOENT
++	}
++	return path_filestat_set_times_import(fd, flags, path, pathLen, atim, mtim, fstflags)
++}
++
++func path_link(oldFd int32, oldFlags lookupflags, oldPath *byte, oldPathLen size, newFd int32, newPath *byte, newPathLen size) Errno {
++	if oldFd < 0 {
++		return ENOENT
++	}
++	if newFd < 0 {
++		return EROFS
++	}
++	return path_link_import(oldFd, oldFlags, oldPath, oldPathLen, newFd, newPath, newPathLen)
++}
++
++func path_readlink(fd int32, path *byte, pathLen size, buf *byte, bufLen size, nwritten *size) Errno {
++	if fd < 0 {
++		return ENOENT
++	}
++	return path_readlink_import(fd, path, pathLen, buf, bufLen, nwritten)
++}
++
++func path_remove_directory(fd int32, path *byte, pathLen size) Errno {
++	if fd < 0 {
++		return ENOENT
++	}
++	return path_remove_directory_import(fd, path, pathLen)
++}
++
++func path_rename(oldFd int32, oldPath *byte, oldPathLen size, newFd int32, newPath *byte, newPathLen size) Errno {
++	if oldFd < 0 {
++		return ENOENT
++	}
++	if newFd < 0 {
++		return EROFS
++	}
++	return path_rename_import(oldFd, oldPath, oldPathLen, newFd, newPath, newPathLen)
++}
++
++func path_symlink(oldPath *byte, oldPathLen size, fd int32, newPath *byte, newPathLen size) Errno {
++	if fd < 0 {
++		return EROFS
++	}
++	return path_symlink_import(oldPath, oldPathLen, fd, newPath, newPathLen)
++}
++
++func path_unlink_file(fd int32, path *byte, pathLen size) Errno {
++	if fd < 0 {
++		return ENOENT
++	}
++	return path_unlink_file_import(fd, path, pathLen)
++}
++
++func path_open(rootFD int32, dirflags lookupflags, path *byte, pathLen size, oflags oflags, fsRightsBase rights, fsRightsInheriting rights, fsFlags fdflags, fd *int32) Errno {
++	if rootFD < 0 {
++		if oflags&OFLAG_CREATE != 0 {
++			return EROFS
++		}
++		return ENOENT
++	}
++	return path_open_import(rootFD, dirflags, path, pathLen, oflags, fsRightsBase, fsRightsInheriting, fsFlags, fd)
++}

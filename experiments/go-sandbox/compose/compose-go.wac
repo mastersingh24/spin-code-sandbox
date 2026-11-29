@@ -1,0 +1,15 @@
+// Spike: same shape as crates/guard/compose.wac, with the Go guest.
+package local:composed;
+
+let io = new guard:io { ... };
+let sandbox = new go-sandbox:sandbox {
+	...io,
+	...
+};
+let front = new guard:front {
+	"sandbox:guard/context@0.1.0": io["sandbox:guard/context@0.1.0"],
+	"sandbox:guard/executor@0.1.0": sandbox["sandbox:guard/executor@0.1.0"],
+	...
+};
+
+export front...;

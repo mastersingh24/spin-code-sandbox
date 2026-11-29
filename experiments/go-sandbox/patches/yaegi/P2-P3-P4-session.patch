@@ -1,0 +1,72 @@
+--- a/vm/eval.go
++++ b/vm/eval.go
+@@ -172,6 +172,9 @@
+ 	if s.std.Has(path) {
+ 		return s.std.Import(path)
+ 	}
++	if tp, err, ok := s.hostPkg(path); ok {
++		return tp, err
++	}
+ 	return nil, fmt.Errorf("package %s: an input can only import packages of the standard library", path)
+ }
+ 
+@@ -535,7 +538,7 @@
+ 		Error: func(err error) {
+ 			if te, ok := err.(types.Error); ok {
+ 				// The imports of earlier inputs are in every input.
+-				if te.Soft && strings.Contains(te.Msg, "imported and not used") {
++				if te.Soft && strings.Contains(te.Msg, "imported") && strings.HasSuffix(te.Msg, "and not used") {
+ 					return
+ 				}
+ 				// The variables of the top level become globals, and a
+@@ -801,3 +804,50 @@
+ 	_, ok := t.(*types.Tuple)
+ 	return ok
+ }
++
++// SPIKE (go-sandbox): host packages for Session inputs. A host registers the
++// declarations of a package (Go source, functions without bodies) with
++// RegisterHostPackageSource and its implementation with
++// RegisterNativePackage; an input that imports it is type checked against
++// the declarations, and its calls go to the native table.
++var (
++	hostSrcMu sync.Mutex
++	hostSrc   = map[string]string{}
++	hostTypes sync.Map // *Session -> map[string]*types.Package
++)
++
++// RegisterHostPackageSource registers the API of the host package path.
++func RegisterHostPackageSource(path, src string) {
++	hostSrcMu.Lock()
++	defer hostSrcMu.Unlock()
++	hostSrc[path] = src
++}
++
++func (s *Session) hostPkg(path string) (*types.Package, error, bool) {
++	hostSrcMu.Lock()
++	src, ok := hostSrc[path]
++	hostSrcMu.Unlock()
++	if !ok || natPkg(path) == nil {
++		return nil, nil, false
++	}
++	v, _ := hostTypes.LoadOrStore(s, map[string]*types.Package{})
++	cache := v.(map[string]*types.Package)
++	if tp := cache[path]; tp != nil {
++		return tp, nil, true
++	}
++	f, err := parser.ParseFile(s.prog.Fset, path+".go", src, parser.SkipObjectResolution)
++	if err != nil {
++		return nil, err, true
++	}
++	conf := types.Config{Importer: s, Sizes: types.SizesFor("gc", runtime.GOARCH)}
++	tp, err := conf.Check(path, s.prog.Fset, []*ast.File{f}, nil)
++	if err != nil {
++		return nil, err, true
++	}
++	s.prog.CreatePackage(tp, nil, nil, true)
++	cache[path] = tp
++	return tp, nil, true
++}
++
++// SPIKE (go-sandbox): the machine of the session, for per-host tuning (MaxNest).
++func (s *Session) Machine() *Machine { return s.m }

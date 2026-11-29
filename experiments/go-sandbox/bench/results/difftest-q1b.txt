@@ -1,0 +1,34 @@
+PASS 01_named_results.go                 114 ms 
+PASS 02_defer_recover.go                  20 ms 
+PASS 03_loopvar_closures.go               25 ms 
+PASS 04_closures_state.go                 34 ms 
+PASS 05_generics_funcs.go                 31 ms 
+PASS 06_generics_types.go                 29 ms 
+PASS 07_modern_stdlib.go                  57 ms 
+PASS 08_range_over_func.go                42 ms 
+PASS 09_embedding.go                      22 ms 
+PASS 10_stringer_fmt.go                   38 ms 
+FAIL 11_type_names.go                     22 ms line 1: native='main.Pod *main.Pod []main.Pod' sandbox='repl.Pod *repl.Pod []repl.Pod'
+PASS 12_json_marshal.go                   30 ms 
+PASS 13_json_unmarshal.go                 50 ms 
+FAIL 14_errors.go                         31 ms line 4: native='3 open: open /definitely/not/here: no such file or directory false false true' sandbox='3 open: open /definitely/not/here: Bad file number false false false'
+PASS 15_type_switch.go                    23 ms 
+PASS 16_sort_interface.go                 48 ms 
+PASS 17_io_interfaces.go                  39 ms 
+PASS 18_goroutines.go                     27 ms 
+PASS 19_context.go                        31 ms 
+PASS 20_maps_slices_semantics.go          33 ms 
+PASS 21_control_flow.go                   22 ms 
+PASS 22_numbers.go                        28 ms 
+PASS 23_methods_values.go                 24 ms 
+PASS 24_strings_text.go                   33 ms 
+PASS 25_templates.go                      28 ms 
+PASS 26_time.go                           40 ms 
+PASS 27_interface_embedding.go            27 ms 
+FAIL 28_http_local.go                     35 ms line 1: native='200 application/json "{\\"items\\":[\\"a\\",\\"b\\"],\\"page\\":\\"2\\"}\\n"' sandbox='err Get "http://127.0.0.1:1/v1/items?page=2": failed to acquire handle to outbou'
+PASS 29_pagination.go                     24 ms 
+PASS 30_panic_exit.go                     12 ms 
+FAIL 31_os_exit.go                        13 ms line count native=1 sandbox=2
+PASS 32_struct_literals.go                24 ms 
+
+28/32 PASS

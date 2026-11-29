@@ -1,0 +1,101 @@
+P8: a Session's packages are package main (import path "main"), not "repl",
+so %T, %#v, reflect.Type.String/PkgPath, panics and type errors name user types
+main.T as gc does. Apply in the yaegi fork root with `git apply` or `patch -p1`.
+
+diff --git a/vm/eval.go b/vm/eval.go
+--- a/vm/eval.go
++++ b/vm/eval.go
+@@ -60,7 +60,7 @@
+ var ErrIncomplete = errors.New("incomplete input")
+ 
+ // evalPath is the import path of the packages of a Session (see above).
+-const evalPath = "repl"
++const evalPath = "main"
+ 
+ // The names that a Session generates. They start with _eval, which a user
+ // name may also do: the holder of a result is never visible to later inputs.
+@@ -138,7 +138,7 @@
+ 	// import fmt or encoding/json at any time, and the modes of a machine
+ 	// are set when it starts.
+ 	if fmtPkg, err := std.Import("fmt"); err == nil {
+-		trigger := types.NewPackage(evalPath, "repl")
++		trigger := types.NewPackage(evalPath, "main")
+ 		trigger.SetImports([]*types.Package{fmtPkg})
+ 		opts.Modes = stdAOTModes(opts.Modes, opts.AOT, []sourcePkg{{types: trigger}}, opts.hooks.hostGoVersion(), opts.AllowStaleAOT,
+ 			func(p string) bool { return InterpretedStd[p] }, !opts.realStd())
+@@ -353,7 +353,7 @@
+ 
+ // addImports adds the imports of the import declaration text to imports.
+ func (s *Session) addImports(imports map[string]string, text string) error {
+-	f, err := parser.ParseFile(token.NewFileSet(), evalFileName, "package repl; "+text, parser.ImportsOnly)
++	f, err := parser.ParseFile(token.NewFileSet(), evalFileName, "package main; "+text, parser.ImportsOnly)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -387,7 +387,7 @@
+ // declarations decls, and the statements stmts in the function _eval_run.
+ func genFile(src string, imports map[string]string, decls, stmts []chunk) string {
+ 	var b strings.Builder
+-	b.WriteString("package repl\n")
++	b.WriteString("package main\n")
+ 	names := make([]string, 0, len(imports))
+ 	for name := range imports {
+ 		names = append(names, name)
+@@ -522,7 +522,7 @@
+ 	for _, obj := range extra {
+ 		scope[obj.Name()] = obj
+ 	}
+-	tp = types.NewPackage(evalPath, "repl")
++	tp = types.NewPackage(evalPath, "main")
+ 	for _, obj := range scope {
+ 		tp.Scope().Insert(obj)
+ 	}
+@@ -644,7 +644,7 @@
+ 		text     string
+ 	}
+ 	var edits []edit
+-	holder := types.NewPackage(evalPath, "repl")
++	holder := types.NewPackage(evalPath, "main")
+ 	var holders, results []*types.Var
+ 	defined := map[string]bool{}
+ 	define := func(id *ast.Ident) {
+@@ -780,7 +780,7 @@
+ 		names = append(names, v.Name())
+ 		extra[i] = v
+ 	}
+-	gen := "package repl\nimport _eval_fmt \"fmt\"\nfunc _eval_sprint() string { return _eval_fmt.Sprintln(" + strings.Join(names, ", ") + ") }\n"
++	gen := "package main\nimport _eval_fmt \"fmt\"\nfunc _eval_sprint() string { return _eval_fmt.Sprintln(" + strings.Join(names, ", ") + ") }\n"
+ 	fset := s.prog.Fset
+ 	f, err := parser.ParseFile(fset, evalFileName, gen, 0)
+ 	if err != nil {
+diff --git a/vm/eval_test.go b/vm/eval_test.go
+--- a/vm/eval_test.go
++++ b/vm/eval_test.go
+@@ -64,7 +64,7 @@
+ 		// reflect imported after the first input sees the program's types.
+ 		{`import "reflect"`, ""},
+ 		{"type T struct{ A int }; func (T) M() int { return 5 }", ""},
+-		{`v := reflect.ValueOf(T{}); v.Type().String() + " " + fmt.Sprint(v.NumMethod(), v.MethodByName("M").Call(nil)[0].Int())`, "repl.T 1 5"},
++		{`v := reflect.ValueOf(T{}); v.Type().String() + " " + fmt.Sprint(v.NumMethod(), v.MethodByName("M").Call(nil)[0].Int())`, "main.T 1 5"},
+ 		{`import "strconv"; strconv.Atoi("12")`, "12 <nil>"},
+ 		// A goroutine and a channel.
+ 		{"ch := make(chan int, 1)\ngo func() { ch <- 7 }()\n<-ch", "7"},
+@@ -126,3 +126,18 @@
+ 		t.Fatal("os/exec accepted in a restricted session")
+ 	}
+ }
++
++// TestEvalMainPackage checks that the types of the inputs are in package
++// main, as in a program built by gc.
++func TestEvalMainPackage(t *testing.T) {
++	var out bytes.Buffer
++	s := evalSession(t, &out)
++	ctx := context.Background()
++	if _, err := s.Eval(ctx, `import ("fmt"; "reflect"); type Pod struct{ N int }`); err != nil {
++		t.Fatal(err)
++	}
++	got := evalValues(t, s, `fmt.Sprintf("%T %#v %s", &Pod{}, Pod{1}, reflect.TypeOf(Pod{}).PkgPath())`)
++	if want := "*main.Pod main.Pod{N:1} main"; got != want {
++		t.Errorf("got %q, want %q", got, want)
++	}
++}
