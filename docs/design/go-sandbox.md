@@ -334,16 +334,21 @@ GC on costs about 22% on churn. The churn test at 32 concurrent with zero traps 
 - **Memory cap:** `spin up --max-instance-memory 536870912` (the flag takes **bytes**; `512MiB` is rejected), or the platform equivalent, set to `hostMemoryCap`.
   - Tested: small-allocation bombs end in 0.6–6 s instead of running for about 58 s and growing RSS without bound, and the next request is unaffected.
   - The `tests/limits/` suite runs under this cap in CI and fails if a memory-quota case returns anything other than the structured error (§9).
-- **Block private networks after DNS resolution:** run Spin with a runtime config that refuses private and loopback destinations, so allow-listed names that resolve to them are refused. Without it, `localtest.me` and `127.0.0.1.nip.io` reach host services today, in every sandbox. Prefer the explicit list; whether `"private"` alone covers 169.254/16 and 100.64/10 is untested.
+- **Block private networks after DNS resolution:** run Spin with a runtime config that refuses private and loopback destinations, so allow-listed names that resolve to them are refused. Without it, `localtest.me` and `127.0.0.1.nip.io` reach host services today, in every sandbox.
 
   ```toml
   # spin up --runtime-config-file runtime-config.toml
   [outbound_networking]
-  block_networks = ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
-                    "169.254.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10", "0.0.0.0/8"]
+  block_networks = ["private"]
   ```
 
-  **Tested** on the Go and TS sandboxes: these names get `destination-IP-prohibited`, the host listener saw 0 connections, and `example.com` still works.
+  `"private"` blocks every address that isn't globally routable: loopback, RFC 1918, link-local (`169.254/16`), CGNAT (`100.64/10`), IPv6 ULA and link-local, and IPv4-mapped forms. It uses the same `ip_network` `is_global()` check guard-io applies to literals (Spin `crates/outbound-networking-config/src/blocked_networks.rs`, whose own tests cover each range). No explicit CIDR list is needed.
+
+  **Tested** on the Go, TS and Python sandboxes: these names get `destination-IP-prohibited`, the host listener saw 0 connections, and `example.com` still works.
+
+  The setting applies to the whole app and has no exceptions. A deployment that must reach one private range has to list every *other* non-global range as CIDRs instead of `"private"`, or enforce egress at the network layer (for example a Kubernetes NetworkPolicy). Even then, guard-io still refuses private IP *literals*, so sandbox code can reach that range only through an allow-listed DNS name.
+
+  This applies to every sandbox, not just Go. It's proposed for the repo in [spinframework/spin-code-sandbox#91](https://github.com/spinframework/spin-code-sandbox/issues/91): a checked-in `runtime-config.toml`, and a CI gate (`tests/egress-dns.hurl`).
 - **CPU and wall-clock deadline:** Spin 4.3's `--request-timeout` **only affects WASIp3 components**, and the sandboxes are WASIp2. The deployment must therefore provide a deadline itself: Wasmtime epoch interruption or fuel in the embedding, or the platform's request timeout.
   - Without one, a runaway request keeps burning CPU after the client leaves, and it blocks graceful shutdown. The review observed 2.1 GB RSS and 110 % CPU, ignoring SIGTERM until `kill -9`.
   - **This applies equally to `ts-sandbox` and `py-sandbox`.** The README, AGENTS.md and SECURITY.md "known gap" text must say so explicitly, and must not describe the yaegi budget as a CPU limit.
@@ -703,6 +708,22 @@ The interpreter-specific part is about 150 lines of glue plus the fork patches.
 1. Keep the v2 fork (Apache-2.0) ourselves.
 2. yaegi v0.16.3 in the same shell. The adversary built and ran it. It has `Use()` for host packages, but needs fork fixes (goroutine recover, a call-depth cap, `os.Args`) and gives lower fidelity (3/12 corpus failures and no go1.23+ stdlib), so it would ship as a documented "Go subset".
 3. Compile per request inside the sandbox: `cmd/compile` (53 MB) and `cmd/link` (12 MB) build for wasip1, then run the result in an embedded wasm interpreter with an in-memory file system. This is full fidelity, but seconds per request and over 150 MB.
+
+**Upstream status.** Each patch or workaround we carry has an upstream issue. When one is fixed upstream, the matching patch can be dropped.
+
+| What we carry | Upstream |
+|---|---|
+| P2: aliased imports in `Session.Eval` | [traefik/yaegi#1764](https://github.com/traefik/yaegi/issues/1764) (bug) |
+| P8: Session package `main`, not `repl` | [traefik/yaegi#1765](https://github.com/traefik/yaegi/issues/1765) (bug) |
+| P9: `Options.Exit` for restricted `os.Exit`/`log.Fatal` | [traefik/yaegi#1766](https://github.com/traefik/yaegi/issues/1766) (feature) |
+| P1: wasip1/wasm stdtypes data | [traefik/yaegi#1767](https://github.com/traefik/yaegi/issues/1767) (feature) |
+| P3, P4: host packages and `MaxNest` for Session | [traefik/yaegi#1768](https://github.com/traefik/yaegi/issues/1768) (feature) |
+| P6: JSON max nesting depth | [traefik/yaegi#1769](https://github.com/traefik/yaegi/issues/1769) (feature) |
+| `fs_wasip1.go` overlay (`ENOENT` outside preopens) | [golang/go#60732](https://github.com/golang/go/issues/60732) (existing; we added a comment) |
+| Vendored `wasihttp` redirect/authority fix | [bytecodealliance/go-wasi#5](https://github.com/bytecodealliance/go-wasi/issues/5) |
+| Zero preopens, avoiding the adapter's non-UTF-8 path trap | [bytecodealliance/wasmtime#15426](https://github.com/bytecodealliance/wasmtime/issues/15426) (existing; we added a comment) |
+| Host-level CPU deadline for WASIp2 (all sandboxes) | [spinframework/spin#3611](https://github.com/spinframework/spin/issues/3611) (existing; we added a comment) |
+| `block_networks` in the repo's config and CI (all sandboxes) | [spinframework/spin-code-sandbox#91](https://github.com/spinframework/spin-code-sandbox/issues/91) |
 
 ## 13. Open questions
 
