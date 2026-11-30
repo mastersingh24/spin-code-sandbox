@@ -1,0 +1,5 @@
+{
+  "code": "from spin_sdk.http import send, Request\ntry:\n    r = send(Request(\"GET\", \"http://private-target.test:8089/\", {}, None))\n    print(\"ALLOWED status=\" + str(r.status))\nexcept Exception as e:\n    print(\"DENIED: \" + type(e).__name__ + \": \" + str(e))",
+  "sandboxId": "egress-test",
+  "allowedHosts": ["http://private-target.test:8089"]
+}

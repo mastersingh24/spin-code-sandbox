@@ -1,0 +1,5 @@
+{
+  "code": "try {\n  const r = await fetch(\"http://private-target.test:8089/\");\n  console.log(\"ALLOWED status=\" + r.status);\n} catch (e) {\n  console.log(\"DENIED: \" + (e && e.message ? e.message : e));\n}",
+  "sandboxId": "egress-test",
+  "allowedHosts": ["http://private-target.test:8089"]
+}

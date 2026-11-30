@@ -17,7 +17,10 @@ and keep the tests in [tests/smoke.hurl](tests/smoke.hurl) green:
 2. **Egress default-deny.** Absent/empty `allowedHosts` denies all outbound. The
    per-request list may only narrow: a bare `"*"` must not grant all. Loopback,
    link-local, private IP literals, and `.internal` targets are always refused.
-   The host/deployment network must also refuse DNS names resolving to private IPs.
+   The host/deployment network must also refuse DNS names resolving to private IPs:
+   guard-io sees only the name. For Spin, `runtime-config.toml` does this
+   (`block_networks = ["private"]`); CI runs the app with it, and
+   `tests/egress-dns.hurl` asserts the block.
 3. **No cross-request state leak.** The `guard` front component validates the envelope
    and sets the per-request context (sandbox ID, `allowedHosts`, `kvEnabled`) in
    `guard-io` before the guest runs; `guard-io` applies it to every KV, egress, and stdio

@@ -30,6 +30,8 @@ spin build && node tests/check-imports.mjs
 spin up --listen 127.0.0.1:3007 &
 hurl --variable base_url=http://127.0.0.1:3007 --test tests/smoke.hurl
 BASE=http://127.0.0.1:3007 tests/run-examples.sh
+# CI starts the app with --runtime-config-file runtime-config.toml and also runs
+# tests/egress-dns.hurl (setup is described at the top of that file).
 
 # Live bundler suites (the `bundler` job; starts its own Spin app and reaches esm.sh):
 cd packages/typescript/bundler && npm run test:ci

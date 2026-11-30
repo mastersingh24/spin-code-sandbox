@@ -49,9 +49,12 @@ Out of scope, because they are documented limits that the deployment must handle
 - **CPU, wall-clock, and memory exhaustion.** The components have no per-request
   timeout or memory cap. Enforce them in the host (for example Wasmtime epoch
   interruption or fuel, or the platform request timeout).
-- **DNS names that resolve to private addresses.** The components refuse private IP
-  literals and internal names, but the host network must block hostnames that resolve
-  to private ranges.
+- **DNS names that resolve to private addresses, in a deployment that doesn't block
+  them.** The components refuse private IP literals and internal names, but they see
+  only the host name. The host must block hostnames that resolve to private ranges; with
+  Spin, `block_networks = ["private"]` in the runtime config does this
+  ([`runtime-config.toml`](runtime-config.toml)). A private address reached through an
+  allow-listed name *with* that setting in place is in scope.
 - **The bundler's trust in esm.sh.** The experimental bundler runs whatever the
   configured esm.sh server returns (see [README.md](README.md#bundler-experimental)).
 - **The example apps** in [`examples/`](examples). They are demos, open by default; see

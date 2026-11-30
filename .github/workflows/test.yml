@@ -131,10 +131,19 @@ jobs:
           wasm-tools validate dist/py-sandbox.wasm
       - name: Check the host capabilities each sandbox imports
         run: node tests/check-imports.mjs
+      - name: Set up a private target for the DNS egress gate
+        # tests/egress-dns.hurl asserts an allow-listed name that resolves to 127.0.0.1 can't
+        # reach this listener. Without the listener, a missing block would look like a
+        # refused connection; the hosts entry avoids depending on public DNS.
+        run: |
+          echo "127.0.0.1 private-target.test" | sudo tee -a /etc/hosts
+          python3 -m http.server 8089 --bind 127.0.0.1 > /dev/null 2>&1 &
       - name: Start the app
         # A cold runner compiles the Wasm modules on first start, which can take minutes.
+        # CI runs the hardened deployment config: runtime-config.toml blocks private
+        # networks after DNS resolution (AGENTS.md, invariant 2).
         run: |
-          spin up --listen 127.0.0.1:3007 > "$RUNNER_TEMP/spin.log" 2>&1 &
+          spin up --listen 127.0.0.1:3007 --runtime-config-file runtime-config.toml > "$RUNNER_TEMP/spin.log" 2>&1 &
           spin_pid=$!
           for _ in $(seq 300); do
             curl -s -o /dev/null http://127.0.0.1:3007/ts/run && exit 0
@@ -145,6 +154,8 @@ jobs:
           exit 1
       - name: Smoke tests and security gates (both sandboxes)
         run: hurl --variable base_url=http://127.0.0.1:3007 --test tests/smoke.hurl
+      - name: DNS-to-private egress gate (hardened config)
+        run: hurl --variable base_url=http://127.0.0.1:3007 --test tests/egress-dns.hurl
       - name: Example programs (both sandboxes)
         run: BASE=http://127.0.0.1:3007 SHOW_RESPONSES=0 tests/run-examples.sh
       - name: Spin log

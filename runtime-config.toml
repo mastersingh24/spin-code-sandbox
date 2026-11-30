@@ -1,0 +1,16 @@
+# Hardened Spin runtime config for this app (CI runs the app with it):
+#
+#   spin up --runtime-config-file runtime-config.toml
+#
+# guard-io refuses private IP literals and internal names, but it sees only the request's
+# host name, not what it resolves to. This makes Spin refuse connections to any address
+# that isn't globally routable (loopback, RFC 1918, link-local, CGNAT, IPv6 ULA, ...)
+# after DNS resolution, so an allow-listed name such as `127.0.0.1.nip.io` can't reach
+# a host or cluster service (AGENTS.md, invariant 2). tests/egress-dns.hurl checks it.
+#
+# It applies to every component in the app and has no exceptions, so local services
+# (a model server on localhost, a self-hosted esm.sh on a private address) become
+# unreachable. To allow one private range, replace "private" with CIDRs for every other
+# non-global range, or enforce egress at the deployment network instead.
+[outbound_networking]
+block_networks = ["private"]

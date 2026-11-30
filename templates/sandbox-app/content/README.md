@@ -23,4 +23,14 @@ The trust boundary is the Wasm component (no filesystem; egress gated by Spin). 
 
 Each component's `allowed_outbound_hosts` in `spin.toml` starts empty, so user code cannot make outbound requests. Add the hosts it may reach there (for example `["https://api.example.com"]`); a request's `allowedHosts` can then only narrow that list.
 
+Once you allow any host, also block private networks at the host. The sandbox refuses private IP literals and internal names, but it sees only the host name, so an allowed name that resolves to a private or loopback address (for example `127.0.0.1.nip.io`) still connects. With Spin, pass a runtime config:
+
+```toml
+# runtime-config.toml: spin up --runtime-config-file runtime-config.toml
+[outbound_networking]
+block_networks = ["private"]
+```
+
+This applies to the whole app, including any component that needs a private address.
+
 To modify or rebuild the components, see [spin-code-sandbox](https://github.com/spinframework/spin-code-sandbox).

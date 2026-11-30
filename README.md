@@ -42,6 +42,8 @@ Build and serve all components:
 spin up --build
 ```
 
+The dev app allows all outbound hosts. For anything beyond local development, also pass `--runtime-config-file runtime-config.toml`, which blocks private and loopback addresses after DNS resolution (see Egress DNS under [Limitations](#limitations)).
+
 ## How it works
 
 An agent or application sends code and a `sandboxId` to either the JavaScript or Python sandbox. The sandbox runs either a script or HTTP handler, returning captured output or the handler response. Use the SDK or Spin service chaining to keep sandbox endpoints private.
@@ -165,6 +167,8 @@ hurl --variable base_url=http://127.0.0.1:3007 --test tests/smoke.hurl
 BASE=http://127.0.0.1:3007 tests/run-examples.sh
 ```
 
+`tests/egress-dns.hurl` checks the hardened config (`runtime-config.toml`): it needs a hosts entry, a loopback listener, and the app started with the config, as described at the top of that file. CI runs it.
+
 See [RELEASES.md](RELEASES.md) for CI, the on-demand bundler gates, publishing, and
 template updates.
 
@@ -180,7 +184,17 @@ template updates.
 - **Fixed capabilities.** No filesystem, shell, or subprocess, and no `pip`/`npm`
   install at runtime. The pre-bundled dependency set (plus, for JS, whatever the bundler can package) is the whole toolbox.
 - **Egress DNS.** Private IP literals and local/internal names are denied by the
-  component, but deployment networking or Spin must deny allow-listed hostnames
-  that resolve to private addresses.
+  component, but it sees only the host name. An allow-listed name that resolves to a
+  private or loopback address (for example `127.0.0.1.nip.io`) is refused only if Spin
+  or the deployment network blocks it. With Spin, use the repo's
+  [`runtime-config.toml`](runtime-config.toml) (`--runtime-config-file`), or put this in
+  your own runtime config:
+  ```toml
+  [outbound_networking]
+  block_networks = ["private"]
+  ```
+  It applies to the whole app, with no exceptions. To reach one private range, list
+  every other non-global range as CIDRs instead of `"private"`, or enforce egress at the
+  deployment network (for example a Kubernetes NetworkPolicy).
 - **Component sizes.** The engines plus bundled deps are large (TS ≈ 30 MB, Python
   ≈ 85 MB).
